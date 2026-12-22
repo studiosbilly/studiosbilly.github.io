@@ -1,0 +1,50 @@
+@font-face{font-family:Piazzolla;src:url(fontes/piazzolla.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{--petroleo:#0e3440;--escama:#2b6276;--nevoa:#dfe9ec;--papel:#f3f7f8;--ambar:#f0a21c;--tinta:#12272e}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--papel);color:var(--tinta);font:400 1.1875rem/1.6 Piazzolla,Georgia,serif}
+a{color:inherit;text-underline-offset:.18em;text-decoration-thickness:.07em}
+a:hover{text-decoration-thickness:.14em}
+a:focus-visible{outline:3px solid var(--ambar);outline-offset:4px}
+h1,h2,h3{line-height:1.08;text-wrap:balance;margin:0}
+p{margin:0 0 1em;max-width:66ch}
+.margem{width:min(68rem,100% - 3rem);margin-inline:auto}
+
+.abertura{position:relative;overflow:hidden;background:var(--petroleo);color:#fff;min-height:min(40rem,88vh);display:grid;align-items:end}
+.abertura .olho{position:absolute;inset:0 0 0 auto;height:100%;width:62%;object-fit:cover;object-position:50% 48%;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 46%);mask-image:linear-gradient(90deg,transparent,#000 46%)}
+.abertura .margem{position:relative;padding-block:5rem 4rem}
+.abertura h1{font-size:clamp(3.4rem,9.5vw,7.5rem);font-weight:850;letter-spacing:-.035em;line-height:.88;max-width:5.2em}
+.abertura p{font-size:1.375rem;line-height:1.4;max-width:25ch;margin:1.6rem 0 2rem}
+.botao{display:inline-block;background:var(--ambar);color:var(--tinta);font-weight:700;text-decoration:none;padding:.7em 1.2em .75em}
+.botao:hover{background:#ffb93f}
+
+.canal{padding-block:5rem}
+.canal h2,.app h2{font-size:clamp(2rem,4.2vw,3.1rem);font-weight:780;letter-spacing:-.02em;margin-bottom:1.5rem}
+.canal p{font-size:1.375rem;line-height:1.5}
+.app{background:var(--nevoa);padding-block:5rem}
+.app h3{font-size:1.5rem;font-weight:740;margin:3rem 0 1rem}
+.permissoes{margin:0;border-top:2px solid var(--escama)}
+.permissoes div{display:grid;grid-template-columns:minmax(0,19rem) minmax(0,1fr);gap:.4rem 2.5rem;padding:1.2rem 0;border-bottom:1px solid #a9c0c8}
+.permissoes dt{font-weight:700;line-height:1.35}
+.permissoes dd{margin:0;max-width:60ch}
+
+.topo{background:var(--petroleo);color:#fff;padding-block:1.4rem}
+.topo a{font-weight:800;font-size:1.35rem;letter-spacing:-.015em;text-decoration:none}
+.texto{padding-block:4rem 5rem}
+.texto h1{font-size:clamp(2.5rem,6vw,4.2rem);font-weight:820;letter-spacing:-.03em;margin-bottom:1rem}
+.texto h2{font-size:1.6rem;font-weight:760;margin:2.8rem 0 .8rem}
+.texto ul{max-width:64ch;margin:0 0 1em;padding-left:1.2em}
+.texto li{margin-bottom:.45em}
+.texto li::marker{color:var(--escama)}
+.data{color:#3f5a63}
+
+footer{background:var(--petroleo);color:#fff;padding-block:2.5rem}
+footer nav{display:flex;flex-wrap:wrap;gap:.6rem 2rem}
+@media(max-width:44rem){
+  .abertura{min-height:0}
+  .abertura .olho{position:relative;inset:auto;width:100%;height:17rem;-webkit-mask-image:linear-gradient(#000 60%,transparent);mask-image:linear-gradient(#000 60%,transparent)}
+  .abertura .margem{padding-block:1rem 3rem}
+  .permissoes div{grid-template-columns:1fr}
+  .canal,.app{padding-block:3.5rem}
+}
