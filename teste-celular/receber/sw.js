@@ -1,5 +1,5 @@
 /* Aplicativo instalado: rede primeiro, cópia guardada quando não houver rede. O leitor de IMEI fica guardado depois do primeiro uso. */
-const N = 'tfr-1', ARQ = ['./', 'dados.bin', 'modelos.json', 'manifest.webmanifest', 'icone-192.png'];
+const N = 'tfr-2', ARQ = ['./', 'dados.bin', 'modelos.json', 'manifest.webmanifest', 'icone-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(N).then(c => c.addAll(ARQ)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('tfr-') && x !== N).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

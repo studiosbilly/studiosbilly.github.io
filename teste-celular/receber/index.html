@@ -27,6 +27,7 @@ input{font:600 20px/1.2 system-ui,Roboto,sans-serif;width:100%;min-height:54px;p
 .l{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #40454a}.l b{font-weight:600;white-space:nowrap}
 .v1{color:#5fd592}.v2{color:#ff8b8b}.v3,.v0{color:#f8cd5c}
 .tres{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.dois{display:grid;grid-template-columns:1fr 1fr;gap:8px}[aria-pressed=true]{background:#f3f4f2;color:#1c1e20}
+.op{padding:16px 0;border-top:1px solid #40454a;display:grid;gap:10px}h3{font-size:19px;margin:0}.num span{font-size:14px;color:#b0b5b9}.num b{display:block;font-size:21px;color:#f3f4f2;white-space:nowrap}.num b.v1{color:#5fd592}textarea{font:17px/1.4 system-ui,Roboto,sans-serif;width:100%;padding:12px 14px;border:1px solid #40454a;border-radius:12px;background:#272a2d;color:#f3f4f2;resize:vertical}
 .mods{display:grid;gap:8px}.pilha{display:grid;gap:12px}.est{display:flex;align-items:center;gap:8px;font-size:15px;color:#b0b5b9}.est::before{content:'';width:10px;height:10px;border-radius:50%;background:#f4bd2a}.est.on::before{background:#2fb56a}
 .pega{position:relative}.pega input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}summary{min-height:44px;display:flex;align-items:center;color:#8cc2fa;cursor:pointer}
 </style>
@@ -2738,12 +2739,16 @@ var qrcode = function() {
   var ler = function (k) { try { return JSON.parse(localStorage.getItem('tf-' + k)); } catch (e) { return null; } }, por = function (k, v) { try { localStorage.setItem('tf-' + k, JSON.stringify(v)); } catch (e) { } };
   var NOMES = { tela: 'Tela', toque: 'Toque', som: 'Som e microfone', camtras: 'Câmera traseira e flash', camfront: 'Câmera frontal', botoes: 'Botões e vibração', sensor: 'Sensor de movimento', gps: 'GPS', wifi: 'Wi-Fi', dados: 'Internet do chip', carga: 'Carregamento' };
   var ROT = ['Não feito', 'Passou', 'Reprovou', 'Conferir à mão'], ANATEL = 'https://www.gov.br/anatel/pt-br/assuntos/celular-legal/consulte-sua-situacao';
-  var D = null, mods = null, at = ler('atual'), canal = null, ligado = false, recado = '';
+  var tela = '', anuncio = null, D = null, mods = null, at = ler('atual'), canal = null, ligado = false, recado = '';
 
   var h = location.hash.slice(1), m;
   if ((m = h.match(/^c=([A-Za-z0-9_-]{22})$/))) por('chave', m[1]);
   var volta = h.match(/^r-([0-9a-z]{12})(?:-([0-9a-f]+))?$/);
   if (volta) history.replaceState(null, '', location.pathname);
+
+  /* anúncio vindo do botão Compartilhar do celular */
+  var qs = new URLSearchParams(location.search), veio = ['title', 'text', 'url'].map(function (k) { return qs.get(k) || ''; }).filter(Boolean).join('\n').slice(0, 3000);
+  if (veio) { history.replaceState(null, '', location.pathname); tela = 'op'; anuncio = { txt: veio }; }
 
   async function abrirDados() {
     var k = ler('chave'); if (!k) return false;
@@ -2764,8 +2769,9 @@ var qrcode = function() {
     for (var i = 0; i < tent.length; i++) for (var j = 0; j < D.modelos.length; j++) if (norma(D.modelos[j].n) === tent[i]) return { nome: D.modelos[j].n, p: D.modelos[j].p, em: D.modelos[j].d };
     return null;
   }
-  function conta(t) {
-    var c = D.cfg, l = t.p.map(function (v) { return { preco: v, tipo: 'pessoa' }; }), mk = C.mercado(l, c, at.ap || 'excelente'), custos = { preparo: c.preparo };
+  function conta(t, ap) {
+    /* preço nacional trazido para a região do dono; preço digitado por ele já é daqui */
+    var c = D.cfg, k = t.seu ? 1 : c.fatorRegional, l = t.p.map(function (v) { return { preco: v * k, tipo: 'pessoa' }; }), mk = C.mercado(l, c, ap || at.ap || 'excelente'), custos = { preparo: c.preparo };
     var mx = C.precoMaximo(mk.ideal, custos, c, c.capitalInicial), of = C.ofertas(mx.valor, null, c);
     return { mk: mk, max: mx, of: of, op: C.operacao(mk.ideal, mx.valor, custos, c) };
   }
@@ -2801,23 +2807,72 @@ var qrcode = function() {
     if (canal) canal.enviar({ ok: o.n });
     if (at.est && o.n <= at.est.n && at.est.n - o.n < 5e8) return;
     var r = {}; Codigo.CHAVES.forEach(function (k) { r[k] = [1, 2, 3].indexOf(o.r[k]) >= 0 ? o.r[k] : 0; });
-    var era = at.est && at.est.f; at.est = { n: o.n, m: String(o.m || '').slice(0, 40), w: +o.w || 0, o: o.o === 'iOS' ? 'iOS' : 'Android', x: String(o.x || '').slice(0, 12), i: +o.i || 0, t: +o.t || 11, a: String(o.a || '').slice(0, 40), r: r, f: !!o.f };
+    var era = at.est && at.est.f; if (!era) tela = ''; at.est = { n: o.n, m: String(o.m || '').slice(0, 40), w: +o.w || 0, o: o.o === 'iOS' ? 'iOS' : 'Android', x: String(o.x || '').slice(0, 12), i: +o.i || 0, t: +o.t || 11, a: String(o.a || '').slice(0, 40), r: r, f: !!o.f };
     salvar(); if (at.est.f && !era) { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { } document.title = 'Relatório pronto'; } else if (!at.est.f) document.title = 'Testando…';
     /* não redesenha por cima do que está sendo digitado */
     if (at.est.f && era && document.activeElement && document.activeElement.tagName === 'INPUT') return; pintar();
   }
 
   /* ---- telas ---- */
-  function pintar() { if (!D) return semChave(); if (!at || !at.est) return tQr(); return at.est.f ? tRelatorio() : tAoVivo(); }
+  function pintar() { if (!D) return semChave(); if (tela === 'op') return tOport(); if (!at || !at.est) return tQr(); return at.est.f ? tRelatorio() : tAoVivo(); }
   function semChave() { A.innerHTML = '<h1>Abra pelo seu link particular</h1><p>Esta página só funciona pelo link que o dono recebeu.</p>'; }
   function link() { return new URL('../', location.href.split('#')[0].split('?')[0]).href + '#' + (at.k.length === 22 ? at.s + '~' : '') + at.k; }
   function tQr() {
     var q = qrcode(0, 'M'); q.addData(link()); q.make();
-    A.innerHTML = '<div id="app"></div><h1>Leia com o celular que você quer comprar</h1><div class="qr" role="img" aria-label="QR Code do teste">' + q.createSvgTag({ scalable: true, cellSize: 2, margin: 8 }) + '</div><p class="est' + (ligado ? ' on' : '') + '">' + (ligado ? 'Pronto para receber' : 'Conectando…') + '</p>' + (recado ? '<p class="v3">' + esc(recado) + '</p>' : '')
+    A.innerHTML = '<div id="app"></div><button data-a="op">Ver oportunidades de compra</button><h1>Leia com o celular que você quer comprar</h1><div class="qr" role="img" aria-label="QR Code do teste">' + q.createSvgTag({ scalable: true, cellSize: 2, margin: 8 }) + '</div><p class="est' + (ligado ? ' on' : '') + '">' + (ligado ? 'Pronto para receber' : 'Conectando…') + '</p>' + (recado ? '<p class="v3">' + esc(recado) + '</p>' : '')
       + '<p><b>Ele precisa estar com internet.</b> Se não tiver, ligue o roteador Wi-Fi do seu celular e conecte ele primeiro.</p><p>Aponte a câmera dele para o código, com o brilho desta tela no máximo, e siga os testes. O relatório chega aqui sozinho.</p>'
       + '<section class="pilha"><h2>Deu erro?</h2><p>Se a página não abriu, confira a internet dele. Se a câmera não leu, abra o Chrome no outro celular e digite este endereço:</p><p><b>' + esc(link().split('#')[0].replace(/^https?:\/\//, '').replace(/\/$/, '')) + '</b></p><p>Ele vai pedir este código:</p><p class="cod">' + Codigo.formatar(at.k) + '</p><button data-a="mandar">Mandar o link por mensagem</button></section>'
       + '<details><summary>O relatório não chegou</summary><div class="pilha"><label class="m">Digite o código que apareceu no outro celular no fim dos testes:<input id="cod" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label><p id="ec" class="v2" role="alert"></p><button data-a="cod">Usar código</button></div></details>' + historico();
     caixaApp();
+  }
+  /* ---- oportunidades: buscas prontas e avaliação de um anúncio. Nenhum site é lido por robô; quem abre é o dono. ---- */
+  var VAR = /^(pro|plus|max|ultra|lite|mini|fe|core|s|e|power|play|neo|fusion|prime|\+)$/;
+  function lerAnuncio(txt) {
+    var bruto = String(txt).slice(0, 3000), s = ' ' + norma(bruto).replace(/https?:\/\/\S+/g, function (u) { return ' ' + u.split(/[?#]/)[0].split('/').pop().replace(/-\d{6,}$/, '').replace(/-/g, ' ') + ' '; }).replace(/\b(moto ?|motorola )?([ge])\s?(\d{1,2})(s?)\b/g, 'moto $2$3$4').replace(/\biphone(\d|x)/g, 'iphone $1').replace(/\bredimi\b/g, 'redmi').replace(/[^a-z0-9$+.,\n]+/g, ' ') + ' ', achou = null;
+    D.modelos.forEach(function (x) {
+      var n = norma(x.n), f = [n]; if (/^galaxy /.test(n)) f.push(n.slice(7)); if (/^redmi note /.test(n)) f.push(n.slice(6)); if (/^poco /.test(n)) f.push(n.replace(/ nfc$/, '')); if (/^moto g0/.test(n)) f.push(n + 's');
+      f.forEach(function (y) {
+        var i = s.indexOf(' ' + y + ' '); if (i < 0 || achou && achou.y.length >= y.length) return;
+        achou = { y: y, m: x, outro: VAR.test(s.slice(i + y.length + 2).split(' ')[0]) };
+      });
+    });
+    var p = bruto.match(/R?\$\s*(\d[\d.]*(?:,\d{1,2})?)/i) || bruto.match(/(\d[\d.]*(?:,\d{1,2})?)\s*reais/i), v = p && C.numero(p[1].replace(/\.$/, ''));
+    return { m: achou && !achou.outro ? achou.m : null, preco: v > 0 ? v : null, mot: C.motivoTexto(bruto) };
+  }
+  function parecer(n) {
+    var o = { m: n.modelo ? D.modelos.filter(function (x) { return x.n === n.modelo; })[0] : null, preco: n.preco || null, mot: '' };
+    if (n.txt) { var l = lerAnuncio(n.txt); o.m = o.m || l.m; o.preco = o.preco || l.preco; o.mot = l.mot; } return o;
+  }
+  function tParecer() {
+    var o = parecer(anuncio), c = o.m && conta({ p: o.m.p }, 'excelente'), s;
+    if (!c) return '<div class="ver at"><p class="t">Anúncio recebido</p><div class="g p">Qual é o modelo?</div><p style="margin-top:8px">Não reconheci no texto, ou ainda não tenho preço dele.</p></div><section class="pilha"><label class="m">Modelo<input id="om" list="lm" autocomplete="off"></label><datalist id="lm">' + D.modelos.map(function (x) { return '<option value="' + esc(x.n) + '">'; }).join('') + '</datalist><p id="eo" class="v2" role="alert"></p><button class="b" data-a="om">Avaliar</button></section>';
+    var mx = c.max.valor, p = o.preco, cor = '', t, d;
+    if (!c.max.viavel) { cor = ' nao'; t = 'Passe este'; d = 'Ele revende por cerca de ' + C.reais(c.mk.ideal) + ', e isso não paga seu lucro mínimo.'; }
+    else if (o.mot && !/Acess/.test(o.mot)) { cor = ' nao'; t = 'Passe este'; d = 'O texto indica: ' + o.mot.toLowerCase() + '.'; }
+    else if (!p) { cor = ' at'; t = 'Só até ' + C.reais(mx); d = 'O texto não trouxe o preço. Acima disso, passe ou negocie.'; }
+    else if (p < c.mk.mediana * .4) { cor = ' at'; t = 'Barato demais'; d = 'Pede ' + C.reais(p) + ' num celular de ' + C.reais(Math.round(c.mk.mediana)) + '. Costuma ser golpe, defeito ou bloqueio. Só veja pessoalmente.'; }
+    else if (p <= mx) { t = 'Vale ir ver'; d = 'Pede ' + C.reais(p) + ' e você pode pagar até ' + C.reais(mx) + '.'; }
+    else if (p <= mx * 1.3) { cor = ' at'; t = 'Só negociando'; d = 'Pede ' + C.reais(p) + '. Precisa baixar para ' + C.reais(mx) + ' ou menos.'; }
+    else { cor = ' nao'; t = 'Passe este'; d = 'Pede ' + C.reais(p) + ' e seu limite é ' + C.reais(mx) + '. A diferença é grande demais.'; }
+    s = '<div class="ver' + cor + '"><p class="t">' + esc(o.m.n) + '</p><div class="g p">' + esc(t) + '</div><p style="margin-top:8px">' + esc(d) + '</p></div>';
+    if (c.max.viavel) s += '<div><div class="l"><span>Valor médio nos anúncios</span><b>' + C.reais(Math.round(c.mk.mediana)) + '</b></div><div class="l"><span>Comece oferecendo</span><b>' + C.reais(p ? Math.min(c.of.inicial, p) : c.of.inicial) + '</b></div><div class="l"><span>Pague no máximo</span><b>' + C.reais(mx) + '</b></div><div class="l"><span>Revenda por</span><b>' + C.reais(c.mk.ideal) + '</b></div>' + (p && p <= mx ? '<div class="l"><span>Lucro pagando o que ele pede</span><b class="v1">' + C.reais(Math.round(C.operacao(c.mk.ideal, p, { preparo: D.cfg.preparo }, D.cfg).lucro)) + '</b></div>' : '') + '</div>';
+    return s + '<p class="m">Conta para um celular inteiro e funcionando. Não mande dinheiro antes de testar com o QR Code.</p>';
+  }
+  function busca(x, site) {
+    var ate = Math.ceil(x.max * 1.25 / 10) * 10, de = Math.floor(x.max * .4 / 10) * 10, q = encodeURIComponent(x.n);
+    return site === 'olx' ? D.cfg.busca.olx + '?q=' + q + '&ps=' + de + '&pe=' + ate + '&sf=1' : 'https://www.facebook.com/marketplace/search/?query=' + q + '&minPrice=' + de + '&maxPrice=' + ate + '&sortBy=creation_time_descend';
+  }
+  function tOport() {
+    var l = D.modelos.map(function (m) { var c = conta({ p: m.p }, 'excelente'); return { n: m.n, med: c.mk.mediana, max: c.max.valor, ven: c.mk.ideal, luc: c.op.lucro, abaixo: 1 - c.max.valor / c.mk.mediana }; }).sort(function (a, b) { return a.abaixo - b.abaixo || a.max - b.max; });
+    var boa = function (x) { return x.max > 0 && x.abaixo <= .5; }, meta = D.cfg.revendaAlvo, A1 = l.filter(function (x) { return boa(x) && x.ven <= meta; }), A2 = l.filter(function (x) { return boa(x) && x.ven > meta; }), ruins = l.filter(function (x) { return !boa(x); });
+    var cartao = function (x) { return '<div class="op"><h3>' + esc(x.n) + '</h3><div class="tres num"><span>Pague até<b>' + C.reais(x.max) + '</b></span><span>Revenda por<b>' + C.reais(x.ven) + '</b></span><span>Lucro<b class="v1">' + C.reais(Math.round(x.luc)) + '</b></span></div><p class="m">Nos anúncios pedem ' + C.reais(Math.round(x.med)) + '. Você precisa conseguir ' + Math.round(x.abaixo * 100) + '% abaixo.</p><div class="dois"><a class="bt" target="_blank" rel="noopener noreferrer" href="' + esc(busca(x, 'olx')) + '">OLX</a><a class="bt" target="_blank" rel="noopener noreferrer" href="' + esc(busca(x, 'fb')) + '">Facebook</a></div></div>'; };
+    A.innerHTML = (anuncio ? tParecer() + '<button data-a="opl">Ver as oportunidades</button>' : '<h1>Oportunidades</h1><p>Cada botão abre os anúncios de agora, já filtrados pelo preço que dá lucro e com os mais novos primeiro.</p>'
+      + '<section class="pilha"><h2>Achou um anúncio?</h2><p>No anúncio, toque em Compartilhar e escolha Troca Fone. Ou cole aqui o link ou o texto.</p><textarea id="oa" rows="3" aria-label="Link ou texto do anúncio" placeholder="Ex.: Galaxy A15 128GB R$ 300"></textarea><p id="ea" class="v2" role="alert"></p><button class="b" data-a="oa">Avaliar anúncio</button></section>'
+      + '<section class="pilha"><h2>Os que mais compensam procurar</h2>' + A1.slice(0, 10).map(cartao).join('') + '</section>'
+      + (A1.length > 10 ? '<details><summary>Mais ' + (A1.length - 10) + ' modelos que compensam</summary><div class="pilha">' + A1.slice(10).map(cartao).join('') + '</div></details>' : '')
+      + (A2.length ? '<details><summary>Revenda acima de ' + C.reais(meta) + ' (' + A2.length + ')</summary><div class="pilha">' + A2.map(cartao).join('') + '</div></details>' : '')
+      + '<details><summary>Só compensam com desconto enorme (' + ruins.length + ')</summary><p class="m">Nestes você teria que pagar menos da metade do que pedem: ' + esc(ruins.map(function (x) { return x.n; }).join(', ')) + '.</p></details>'
+      + '<p class="m">' + esc(D.cfg.busca.nota) + '</p>') + '<button data-a="sair">Testar um celular</button>';
   }
   function historico() { var hi = ler('hist') || []; return hi.length ? '<details><summary>Avaliações anteriores (' + hi.length + ')</summary>' + hi.map(function (x) { return '<div class="l"><span>' + esc(x.n) + '<br><span class="m">' + esc(x.em.split('-').reverse().join('/')) + '</span></span><b class="' + (x.v.length ? 'v2' : 'v1') + '">' + (x.v.length ? 'Não comprar' : x.max ? 'até ' + C.reais(x.max) : 'sem preço') + '</b></div>'; }).join('') + '</details>' : ''; }
   function lista() { var r = at.est.r; return Object.keys(NOMES).map(function (k) { var v = r[k]; return '<div class="l"><span>' + NOMES[k] + '</span><b class="v' + v + '">' + ROT[v] + '</b></div>'; }).join(''); }
@@ -2831,7 +2886,7 @@ var qrcode = function() {
     if (!t && ios) s += '<p class="m">O iPhone não informa o modelo pela internet. Ele aparece em Ajustes, Geral, Sobre.</p>';
     if (op && op.length) s += '<div class="mods">' + op.map(function (n) { return '<button data-a="mod" data-v="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>';
     s += '<label class="m">' + (op && op.length ? 'Outro modelo' : 'Modelo') + '<input id="mod" list="lm" autocomplete="off" value="' + (t ? '' : esc(nome())) + '"></label><datalist id="lm">' + D.modelos.map(function (x) { return '<option value="' + esc(x.n) + '">'; }).join('') + '</datalist><button data-a="mod">Usar este modelo</button>';
-    if (!t && nome()) s += '<a class="bt" target="_blank" rel="noopener noreferrer" href="https://www.olx.com.br/celulares?q=' + encodeURIComponent(nome()) + '">Ver anúncios na OLX</a><label class="m">Preço mais comum que você viu nos anúncios<input id="med" inputmode="numeric" placeholder="R$"></label><button class="b" data-a="med">Calcular</button>';
+    if (!t && nome()) s += '<p>Este modelo ainda não tem anúncios suficientes na minha lista, e eu não chuto valor. Mande o nome dele na conversa com o Claude que ele pesquisa e inclui.</p><button data-a="copiar" data-v="' + esc('Inclua o preço deste modelo no app: ' + nome() + (at.est.m && at.est.m !== nome() ? ' (' + at.est.m + ')' : '')) + '">Copiar o pedido</button><details><summary>Calcular agora com um preço que eu vi</summary><div class="pilha"><a class="bt" target="_blank" rel="noopener noreferrer" href="https://www.olx.com.br/celulares?q=' + encodeURIComponent(nome()) + '">Ver anúncios na OLX</a><label class="m">Preço mais comum que você viu nos anúncios<input id="med" inputmode="numeric" placeholder="R$"></label><button class="b" data-a="med">Calcular</button></div></details>';
     return s + '</section>';
   }
   function tRelatorio() {
@@ -2841,12 +2896,12 @@ var qrcode = function() {
     else if (!c) s = '<div class="ver at"><p class="t">Relatório pronto</p><div class="g p">' + (falta.length ? 'Falta conferir ' + falta.length + (falta.length > 1 ? ' testes' : ' teste') : 'Passou nos testes') + '</div><p style="margin-top:8px">Falta só o modelo ou o preço de mercado para calcular.</p></div>' + ap + escolher();
     else if (!c.max.viavel) s = '<div class="ver nao"><p class="t">Relatório pronto</p><div class="g p">Não compensa</div><p style="margin-top:8px">Ele revende por cerca de ' + C.reais(c.mk.ideal) + ', e isso não paga seu lucro mínimo de ' + C.reais(D.cfg.lucroMinimo) + '.</p></div>' + ap;
     else s = '<div class="ver' + (falta.length ? ' at' : '') + '"><p class="t">' + (falta.length ? 'Pague no máximo, se o que falta passar' : 'Pague no máximo') + '</p><div class="g">' + C.reais(c.max.valor) + '</div><div class="rv"><span class="t">Revenda por</span><b>' + C.reais(c.mk.ideal) + '</b></div></div>' + ap
-      + '<div><div class="l"><span>Comece oferecendo</span><b>' + C.reais(c.of.inicial) + '</b></div><div class="l"><span>Lucro pagando o máximo</span><b class="v1">' + C.reais(Math.round(c.op.lucro)) + '</b></div><div class="l"><span>Para vender rápido</span><b>' + C.reais(c.mk.rapida) + '</b></div></div>';
+      + '<div><div class="l"><span>Valor médio nos anúncios</span><b>' + C.reais(Math.round(c.mk.mediana)) + '</b></div><div class="l"><span>Comece oferecendo</span><b>' + C.reais(c.of.inicial) + '</b></div><div class="l"><span>Lucro pagando o máximo</span><b class="v1">' + C.reais(Math.round(c.op.lucro)) + '</b></div><div class="l"><span>Para vender rápido</span><b>' + C.reais(c.mk.rapida) + '</b></div></div>';
     if (c && !v.length) s += '<div class="pilha"><p>Como está a aparência?</p><div class="tres">' + [['premium', 'Como novo'], ['excelente', 'Boa'], ['economico', 'Marcada']].map(function (x) { return '<button data-a="ap" data-v="' + x[0] + '" aria-pressed="' + ((at.ap || 'excelente') === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div></div>';
     if (!v.length && falta.length) s += '<p class="v3">Falta conferir: ' + esc(falta.map(function (k) { return NOMES[k]; }).join(', ')) + '. Toque em "Refazer o que não passou" no outro celular.</p>';
     if (!v.length || at.restr) s += imei();
     if (!v.length) s += '<section><h2>Antes de pagar, confira com a mão</h2><ul class="m" style="margin:0;padding-left:20px"><li>Conta Google ou iCloud do dono removida, e o celular liga sem pedir a senha antiga.</li><li>Uma ligação com o seu chip.</li><li>Tampa e tela sem estufar, sem esquentar muito.</li></ul></section>';
-    if (c) s += '<p class="m">' + (t.seu ? 'Conta feita com o preço que você digitou.' : 'Base: ' + c.mk.n + ' anúncios da OLX no Brasil, lidos em ' + (t.em || '').split('-').reverse().join('/') + ', preço do meio ' + C.reais(c.mk.mediana) + '. Descontei ' + D.cfg.descontoAnuncio + '% porque anúncio costuma fechar mais baixo. A quantidade de memória muda o preço e o navegador não informa.') + '</p>';
+    if (c) s += '<p class="m">' + (t.seu ? 'Conta feita com o preço que você digitou.' : 'Base: ' + c.mk.n + ' anúncios da OLX no Brasil, lidos em ' + (t.em || '').split('-').reverse().join('/') + '. ' + esc(D.cfg.busca.nota) + ' Na revenda, descontei mais ' + D.cfg.descontoAnuncio + '% porque anúncio costuma fechar mais baixo. A quantidade de memória muda o preço e o navegador não informa.') + '</p>';
     s += '<details><summary>Ver todos os testes</summary>' + lista() + '</details>' + (c ? '<details><summary>Trocar modelo ou preço</summary>' + escolher(true) + '</details>' : '') + '<button class="b" data-a="nova">Testar outro celular</button>' + historico();
     A.innerHTML = s;
   }
@@ -2887,6 +2942,10 @@ var qrcode = function() {
   A.addEventListener('click', async function (e) {
     var b = e.target.closest('[data-a]'); if (!b) return; var a = b.dataset.a, v = b.dataset.v;
     if (a === 'nova') { if (at.est && !at.est.f && !b.dataset.c) { b.dataset.c = 1; b.textContent = 'Toque de novo para cancelar'; return; } nova(); scrollTo(0, 0); }
+    if (a === 'op' || a === 'opl') { tela = 'op'; anuncio = null; pintar(); scrollTo(0, 0); }
+    if (a === 'sair') { tela = ''; anuncio = null; pintar(); scrollTo(0, 0); }
+    if (a === 'oa') { var tx = $('#oa').value.trim(); if (!tx) { $('#ea').textContent = 'Cole o link ou escreva o modelo e o preço.'; return; } anuncio = { txt: tx }; pintar(); scrollTo(0, 0); }
+    if (a === 'om') { var ac = precos($('#om').value); if (!ac || ac.seu) { $('#eo').textContent = 'Ainda não tenho preço deste modelo. Escolha um da lista.'; return; } anuncio.modelo = ac.nome; pintar(); scrollTo(0, 0); }
     if (a === 'instalar' && convite) { var cv = convite; convite = null; try { await cv.prompt(); await cv.userChoice; } catch (x) { } caixaApp(); }
     if (a === 'mandar') { try { if (navigator.share) await navigator.share({ url: link() }); else { await navigator.clipboard.writeText(link()); b.textContent = 'Link copiado'; } } catch (x) { } }
     if (a === 'cod') { var r = usarCodigo($('#cod').value); if (r) $('#ec').textContent = r; }
