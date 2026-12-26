@@ -16,7 +16,7 @@ button,.bt{font:600 17px/1.2 system-ui,Roboto,sans-serif;min-height:54px;padding
 .b{background:#2fb56a;color:#07210f}.r{background:none;color:#ff8b8b;box-shadow:inset 0 0 0 1px #ff8b8b}.liso{background:none;color:#8cc2fa}
 :focus-visible{outline:3px solid #4f9ff0;outline-offset:2px}
 input{font:600 20px/1.2 system-ui,Roboto,sans-serif;width:100%;min-height:54px;padding:10px 14px;border:1px solid #40454a;border-radius:12px;background:#272a2d;color:#f3f4f2}
-.qr{background:#fff;padding:14px;border-radius:14px;width:min(100%,330px);margin:auto}.qr svg{display:block;width:100%;height:auto}
+.qr{background:#fff;margin:0 -18px;padding:0}.qr svg{max-width:420px;margin:auto}.cod{font:700 23px/1.3 ui-monospace,Roboto Mono,monospace;white-space:nowrap}.qr svg{display:block;width:100%;height:auto}
 .pg{height:10px;border-radius:5px;background:#33373b;overflow:hidden}.pg i{display:block;height:100%;background:#2fb56a;transition:width .3s}
 .ver{margin:-22px -18px 0;padding:24px 18px;background:#2fb56a;color:#07210f}.ver.nao{background:#d93c41;color:#fff}.ver.at{background:#f4bd2a;color:#2a1e00}
 .ver .t{font-size:17px;font-weight:600}.ver .g{font-size:clamp(58px,20vw,92px);font-weight:800;line-height:1;letter-spacing:-.03em}.ver .rv{margin-top:14px;padding-top:14px;border-top:2px solid currentColor;display:flex;justify-content:space-between;align-items:baseline;gap:10px}.ver .rv b{font-size:38px;line-height:1}
@@ -2657,7 +2657,10 @@ var qrcode = function() {
   function aleat(n) { return crypto.getRandomValues(new Uint8Array(n)); }
   function b64(u) { return btoa(String.fromCharCode.apply(null, u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function deB64(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
-  function novaChave() { return b64(aleat(16)); }
+  /* Código de 16 letras e números (80 bits): cabe em um QR Code pequeno, sem símbolos que leitores antigos trocam, e dá para digitar. */
+  var LETRAS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  function novaChave() { return [].map.call(aleat(16), function (x) { return LETRAS[x % 32]; }).join(''); }
+  function chaveValida(k) { return /^[0-9A-HJKMNP-TV-Z]{16}$/.test(k); }
   function junta() { var l = [].slice.call(arguments), n = l.reduce(function (a, x) { return a + x.length; }, 0), o = new Uint8Array(n), i = 0; l.forEach(function (x) { o.set(x, i); i += x.length; }); return o; }
   function txt(s) { var b = te.encode(s); return junta([b.length >> 8, b.length & 255], b); }
   function pacote(tipo, corpo) { var n = corpo.length, t = []; do { var d = n % 128; n = Math.floor(n / 128); t.push(n ? d | 128 : d); } while (n); return junta([tipo], t, corpo); }
@@ -2699,7 +2702,10 @@ var qrcode = function() {
   }
   /* papel: 'v' celular testado, 'c' comprador */
   async function abrir(chave, papel, receber, mudou) {
-    var bruta = deB64(chave); if (bruta.length !== 16) throw Error('chave');
+    var bruta;
+    if (/^[\w-]{22}$/.test(chave)) bruta = deB64(chave); /* links criados na versão 1.2.0 */
+    else if (!chaveValida(chave)) throw Error('chave');
+    else bruta = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode('trocafone-chave' + chave))).slice(0, 16);
     var k = await crypto.subtle.importKey('raw', bruta, 'AES-GCM', false, ['encrypt', 'decrypt']);
     var h = new Uint8Array(await crypto.subtle.digest('SHA-256', junta(te.encode('trocafone-sala'), bruta)));
     var sala = 'tfa1/' + [].map.call(h.slice(0, 16), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('') + '/', outro = papel === 'v' ? 'c' : 'v';
@@ -2717,7 +2723,7 @@ var qrcode = function() {
       fechar: function () { document.removeEventListener('visibilitychange', acorda); removeEventListener('online', acorda); ls.forEach(function (l) { l.fechar(); }); }
     };
   }
-  return { abrir: abrir, novaChave: novaChave, b64: b64, deB64: deB64 };
+  return { abrir: abrir, novaChave: novaChave, chaveValida: chaveValida, b64: b64, deB64: deB64 };
 });
 </script>
 <script>/* Página do comprador: mostra o QR Code, acompanha os testes ao vivo e entrega quanto pagar e por quanto revender.
@@ -2771,7 +2777,7 @@ var qrcode = function() {
   function nova() {
     if (canal) { canal.fechar(); canal = null; } ligado = false;
     if (at && at.est && at.est.f) { var hi = ler('hist') || [], x = resumo(); hi.unshift(x); por('hist', hi.slice(0, 30)); }
-    at = { s: Codigo.novaSessao(), k: Canal.novaChave(), em: Date.now() }; salvar(); conectar(); pintar();
+    var k = Canal.novaChave(); at = { s: k.slice(0, 4), k: k, em: Date.now() }; salvar(); conectar(); pintar();
   }
   function resumo() { var t = precos(nome()), v = vetos(), c = t && conta(t); return { em: C.dataLocal(new Date(at.em)), n: t ? t.nome : nome() || 'Modelo não identificado', v: v, max: c ? c.max.valor : null, ven: c ? c.mk.ideal : null }; }
   function conectar() {
@@ -2792,12 +2798,13 @@ var qrcode = function() {
   /* ---- telas ---- */
   function pintar() { if (!D) return semChave(); if (!at || !at.est) return tQr(); return at.est.f ? tRelatorio() : tAoVivo(); }
   function semChave() { A.innerHTML = '<h1>Abra pelo seu link particular</h1><p>Esta página só funciona pelo link que o dono recebeu.</p>'; }
-  function link() { return new URL('../', location.href.split('#')[0].split('?')[0]).href + '#' + at.s + '~' + at.k; }
+  function link() { return new URL('../', location.href.split('#')[0].split('?')[0]).href + '#' + (at.k.length === 22 ? at.s + '~' : '') + at.k; }
   function tQr() {
     var q = qrcode(0, 'M'); q.addData(link()); q.make();
-    A.innerHTML = '<h1>Leia com o celular que você quer comprar</h1><div class="qr" role="img" aria-label="QR Code do teste">' + q.createSvgTag({ scalable: true, margin: 0 }) + '</div><p class="est' + (ligado ? ' on' : '') + '">' + (ligado ? 'Pronto para receber' : 'Conectando…') + '</p>' + (recado ? '<p class="v3">' + esc(recado) + '</p>' : '')
-      + '<p>Abra a câmera dele, aponte para o código e siga os testes. O relatório chega aqui sozinho, com quanto pagar e por quanto revender.</p>'
-      + '<details><summary>Ele não consegue ler o código</summary><div class="pilha"><p class="m">Digite no navegador dele este endereço:</p><p style="overflow-wrap:anywhere">' + esc(link()) + '</p><label class="m">Ou digite aqui o código que apareceu nele:<input id="cod" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label><p id="ec" class="v2" role="alert"></p><button data-a="cod">Usar código</button></div></details>' + historico();
+    A.innerHTML = '<h1>Leia com o celular que você quer comprar</h1><div class="qr" role="img" aria-label="QR Code do teste">' + q.createSvgTag({ scalable: true, cellSize: 2, margin: 8 }) + '</div><p class="est' + (ligado ? ' on' : '') + '">' + (ligado ? 'Pronto para receber' : 'Conectando…') + '</p>' + (recado ? '<p class="v3">' + esc(recado) + '</p>' : '')
+      + '<p><b>Ele precisa estar com internet.</b> Se não tiver, ligue o roteador Wi-Fi do seu celular e conecte ele primeiro.</p><p>Aponte a câmera dele para o código, com o brilho desta tela no máximo, e siga os testes. O relatório chega aqui sozinho.</p>'
+      + '<section class="pilha"><h2>Deu erro?</h2><p>Se a página não abriu, confira a internet dele. Se a câmera não leu, abra o Chrome no outro celular e digite este endereço:</p><p><b>' + esc(link().split('#')[0].replace(/^https?:\/\//, '').replace(/\/$/, '')) + '</b></p><p>Ele vai pedir este código:</p><p class="cod">' + Codigo.formatar(at.k) + '</p><button data-a="mandar">Mandar o link por mensagem</button></section>'
+      + '<details><summary>O relatório não chegou</summary><div class="pilha"><label class="m">Digite o código que apareceu no outro celular no fim dos testes:<input id="cod" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label><p id="ec" class="v2" role="alert"></p><button data-a="cod">Usar código</button></div></details>' + historico();
   }
   function historico() { var hi = ler('hist') || []; return hi.length ? '<details><summary>Avaliações anteriores (' + hi.length + ')</summary>' + hi.map(function (x) { return '<div class="l"><span>' + esc(x.n) + '<br><span class="m">' + esc(x.em.split('-').reverse().join('/')) + '</span></span><b class="' + (x.v.length ? 'v2' : 'v1') + '">' + (x.v.length ? 'Não comprar' : x.max ? 'até ' + C.reais(x.max) : 'sem preço') + '</b></div>'; }).join('') + '</details>' : ''; }
   function lista() { var r = at.est.r; return Object.keys(NOMES).map(function (k) { var v = r[k]; return '<div class="l"><span>' + NOMES[k] + '</span><b class="v' + v + '">' + ROT[v] + '</b></div>'; }).join(''); }
@@ -2867,6 +2874,7 @@ var qrcode = function() {
   A.addEventListener('click', async function (e) {
     var b = e.target.closest('[data-a]'); if (!b) return; var a = b.dataset.a, v = b.dataset.v;
     if (a === 'nova') { if (at.est && !at.est.f && !b.dataset.c) { b.dataset.c = 1; b.textContent = 'Toque de novo para cancelar'; return; } nova(); scrollTo(0, 0); }
+    if (a === 'mandar') { try { if (navigator.share) await navigator.share({ url: link() }); else { await navigator.clipboard.writeText(link()); b.textContent = 'Link copiado'; } } catch (x) { } }
     if (a === 'cod') { var r = usarCodigo($('#cod').value); if (r) $('#ec').textContent = r; }
     if (a === 'mod') { var n = (v || $('#mod').value).trim(); if (!n) return; at.modelo = n; delete at.media; salvar(); pintar(); scrollTo(0, 0); }
     if (a === 'med') { var x = C.numero($('#med').value); if (!(x > 0)) return $('#med').focus(); at.media = x; salvar(); pintar(); scrollTo(0, 0); }
@@ -2884,7 +2892,7 @@ var qrcode = function() {
     if (!(self.crypto && crypto.subtle && self.WebSocket)) { A.innerHTML = '<h1>Abra no Chrome</h1><p>Este navegador não consegue receber o relatório.</p>'; return; }
     try { if (!await abrirDados()) return semChave(); } catch (e) { A.innerHTML = '<h1>Não consegui abrir</h1><p>Confira a internet e abra de novo pelo seu link particular.</p>'; return; }
     await abrirModelos();
-    if (!at || Date.now() - at.em > 72e5 && !(at.est && at.est.f)) { at = null; nova(); } else conectar();
+    if (!at || !(Canal.chaveValida(at.k) || /^[\w-]{22}$/.test(at.k)) || Date.now() - at.em > 72e5 && !(at.est && at.est.f)) { at = null; nova(); } else conectar();
     if (volta) { var er = usarCodigo(volta[1], Codigo.deHex(volta[2])); if (er) recado = er; }
     pintar();
   })();

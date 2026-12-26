@@ -25,9 +25,9 @@ video,.foto{width:100%;max-height:52vh;background:#000;border-radius:12px;object
 .v1{color:#5fd592}.v2{color:#ff8b8b}.v3,.v0{color:#f8cd5c}
 .cod{font:700 34px/1.2 ui-monospace,Roboto Mono,monospace;letter-spacing:.02em;text-align:center;background:#272a2d;border-radius:12px;padding:16px 6px;white-space:nowrap}
 @media(max-width:350px){.cod{font-size:28px}}
-.qr{background:#fff;padding:14px;border-radius:12px;width:min(100%,300px);margin:auto}.qr svg{display:block;width:100%;height:auto}
+.qr{background:#fff;border-radius:12px;width:min(100%,300px);margin:auto}.qr svg{display:block;width:100%;height:auto}
 .ag b{white-space:nowrap}.ag{display:flex;justify-content:space-between;gap:10px;font-size:15px;color:#b0b5b9}.ag b{color:#5fd592}.ag b::before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#2fb56a;margin-right:8px;animation:pu 1.2s infinite}@keyframes pu{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.ag b::before{animation:none}}
-.ct b,#cd{font-size:26px}.gr2{font-size:24px;font-weight:700}.pi{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;background:#1c1e20;color:#fff;border:1px solid #fff;border-radius:20px;padding:8px 16px;font-size:15px;white-space:nowrap}.pi.cima{bottom:auto;top:36px}
+.ct b,#cd{font-size:26px}input{font:600 21px/1.2 ui-monospace,Roboto Mono,monospace;width:100%;min-height:58px;padding:10px 14px;border:1px solid #40454a;border-radius:12px;background:#272a2d;color:#f3f4f2;text-transform:uppercase}.gr2{font-size:24px;font-weight:700}.pi{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;background:#1c1e20;color:#fff;border:1px solid #fff;border-radius:20px;padding:8px 16px;font-size:15px;white-space:nowrap}.pi.cima{bottom:auto;top:36px}
 .gr{font-size:52px;font-weight:700;line-height:1}
 </style>
 </head>
@@ -2370,7 +2370,10 @@ var qrcode = function() {
   function aleat(n) { return crypto.getRandomValues(new Uint8Array(n)); }
   function b64(u) { return btoa(String.fromCharCode.apply(null, u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function deB64(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
-  function novaChave() { return b64(aleat(16)); }
+  /* Código de 16 letras e números (80 bits): cabe em um QR Code pequeno, sem símbolos que leitores antigos trocam, e dá para digitar. */
+  var LETRAS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  function novaChave() { return [].map.call(aleat(16), function (x) { return LETRAS[x % 32]; }).join(''); }
+  function chaveValida(k) { return /^[0-9A-HJKMNP-TV-Z]{16}$/.test(k); }
   function junta() { var l = [].slice.call(arguments), n = l.reduce(function (a, x) { return a + x.length; }, 0), o = new Uint8Array(n), i = 0; l.forEach(function (x) { o.set(x, i); i += x.length; }); return o; }
   function txt(s) { var b = te.encode(s); return junta([b.length >> 8, b.length & 255], b); }
   function pacote(tipo, corpo) { var n = corpo.length, t = []; do { var d = n % 128; n = Math.floor(n / 128); t.push(n ? d | 128 : d); } while (n); return junta([tipo], t, corpo); }
@@ -2412,7 +2415,10 @@ var qrcode = function() {
   }
   /* papel: 'v' celular testado, 'c' comprador */
   async function abrir(chave, papel, receber, mudou) {
-    var bruta = deB64(chave); if (bruta.length !== 16) throw Error('chave');
+    var bruta;
+    if (/^[\w-]{22}$/.test(chave)) bruta = deB64(chave); /* links criados na versão 1.2.0 */
+    else if (!chaveValida(chave)) throw Error('chave');
+    else bruta = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode('trocafone-chave' + chave))).slice(0, 16);
     var k = await crypto.subtle.importKey('raw', bruta, 'AES-GCM', false, ['encrypt', 'decrypt']);
     var h = new Uint8Array(await crypto.subtle.digest('SHA-256', junta(te.encode('trocafone-sala'), bruta)));
     var sala = 'tfa1/' + [].map.call(h.slice(0, 16), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('') + '/', outro = papel === 'v' ? 'c' : 'v';
@@ -2430,7 +2436,7 @@ var qrcode = function() {
       fechar: function () { document.removeEventListener('visibilitychange', acorda); removeEventListener('online', acorda); ls.forEach(function (l) { l.fechar(); }); }
     };
   }
-  return { abrir: abrir, novaChave: novaChave, b64: b64, deB64: deB64 };
+  return { abrir: abrir, novaChave: novaChave, chaveValida: chaveValida, b64: b64, deB64: deB64 };
 });
 </script>
 <script>/* Página aberta no celular testado. Envia ao comprador só modelo, versão do sistema e o resultado de cada teste,
@@ -2440,8 +2446,10 @@ var qrcode = function() {
   var T = document.getElementById('t'), $ = function (s, r) { return (r || document).querySelector(s); };
   var espera = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
-  /* #SESSAO~CHAVE, criado pela página do comprador */
-  var m = location.hash.slice(1).match(/^([0-9A-Z]{4})~([A-Za-z0-9_-]{22})$/), sessao = m ? m[1] : '', segredo = m && m[2] || '';
+  self.testeAbriu = true;
+  /* #CÓDIGO de 16 letras e números, criado pela página do comprador; os 4 primeiros são a sessão */
+  function lerLink() { var v = location.hash.match(/^#([0-9A-Z]{4})~([\w-]{22})$/); if (v) return { s: v[1], k: v[2] }; var c = Codigo.limpar(location.hash.slice(1)); return Canal.chaveValida(c) ? { s: c.slice(0, 4), k: c } : { s: '', k: '' }; }
+  var segredo = lerLink().k, sessao = lerLink().s;
   var chave = 'teste-' + sessao, est = { res: {}, ordem: 0, inicio: Date.now() };
   try { var g = JSON.parse(sessionStorage.getItem(chave)); if (g && Date.now() - g.inicio < Codigo.VALE_MIN * 6e4) est = g; } catch (e) { }
   var guarda = function () { try { sessionStorage.setItem(chave, JSON.stringify(est)); } catch (e) { } };
@@ -2710,9 +2718,17 @@ var qrcode = function() {
   function semCanal() {
     var cod = Codigo.gerar(sessao, est.res, info.versao), link = location.href.split('#')[0].replace(/index\.html$/, '') + 'receber/#r-' + cod.toLowerCase() + (info.modelo ? '-' + Codigo.hex(info.modelo) : ''), q = qrcode(0, 'L');
     q.addData(link); q.make();
-    $('#env').innerHTML = '<p class="gr2">O envio está demorando</p><p>Continuo tentando. Se tiver pressa, aponte a câmera do celular do comprador para este QR Code:</p><div class="qr" role="img" aria-label="QR Code do resultado">' + q.createSvgTag({ scalable: true, margin: 0 }) + '</div><p>Ou digite lá este código:</p><div class="cod">' + Codigo.formatar(cod) + '</div>';
+    $('#env').innerHTML = '<p class="gr2">O envio está demorando</p><p>Continuo tentando. Se tiver pressa, aponte a câmera do celular do comprador para este QR Code:</p><div class="qr" role="img" aria-label="QR Code do resultado">' + q.createSvgTag({ scalable: true, cellSize: 2, margin: 8 }) + '</div><p>Ou digite lá este código:</p><div class="cod">' + Codigo.formatar(cod) + '</div>';
   }
+  /* entrada sem QR Code */
+  function pedirCodigo() {
+    T.innerHTML = '<h1>Digite o código</h1><p>São 16 letras e números. Ele aparece no celular do comprador, embaixo do QR Code.</p><form style="display:grid;gap:14px"><input id="ent" aria-label="Código de 16 letras e números" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX-XXXX-XXXX"><p id="ee" class="v2" role="alert"></p><button class="b">Continuar</button></form>';
+    $('form').onsubmit = function (e) { e.preventDefault(); var c = Codigo.limpar($('#ent').value); if (!Canal.chaveValida(c)) { $('#ee').textContent = 'Faltou ou sobrou alguma letra. São 16: você digitou ' + c.length + '.'; return; } location.hash = c; location.reload(); };
+    $('#ent').focus();
+  }
+  addEventListener('hashchange', function () { if (lerLink().k !== segredo) location.reload(); });
   (async function () {
+    if (!segredo) return pedirCodigo();
     var ini = est.ordem; await identificar(); ligarCanal(); var novo = !ini && !Object.keys(est.res).length;
     if (novo) await tela('Teste do celular', '<p>São ' + LISTA.length + ' testes, em cerca de 4 minutos. Várias etapas passam sozinhas. O dono do aparelho precisa concordar.</p><p><b>O que é enviado ao comprador:</b> modelo, versão do sistema e se cada teste passou ou não. Vai cifrado.</p><p><b>O que não é enviado nem guardado:</b> fotos, som e localização. Mensagens, contatos, senhas e arquivos não são acessados.</p><p>Deixe por perto um carregador e um chip com internet.</p>', [['ok', 'O dono concorda, começar', 'b']]);
     else if (ini < LISTA.length) await tela('Continuar o teste?', '<p>A página foi recarregada. Os resultados anteriores continuam aqui.</p><p class="m">Se o celular reiniciou ou travou sozinho, avise o comprador: isso é defeito.</p>', [['ok', 'Continuar', 'b']]);
@@ -2722,5 +2738,6 @@ var qrcode = function() {
   })();
 })();
 </script>
+<script>if (!self.testeAbriu) document.getElementById('t').innerHTML = '<h1>Este navegador é antigo</h1><p>Abra este mesmo endereço no Chrome atualizado, ou digite nele: studiosbilly.github.io/teste-celular</p>';</script>
 </body>
 </html>
