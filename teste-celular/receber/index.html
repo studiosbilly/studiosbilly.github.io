@@ -2,10 +2,13 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Avaliar celular</title>
+<title>Troca Fone</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
 <meta name="theme-color" content="#1c1e20">
 <style>
 *{box-sizing:border-box;min-width:0}html{-webkit-text-size-adjust:100%}
@@ -2773,6 +2776,15 @@ var qrcode = function() {
     if (at.restr) v.push('IMEI com restrição'); return v;
   }
 
+  /* instalação como aplicativo; a chave já está guardada neste navegador, então o ícone abre pronto */
+  var convite = null, noApp = function () { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; };
+  addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); convite = e; caixaApp(); });
+  addEventListener('appinstalled', function () { convite = null; por('app', 1); var x = $('#app'); if (x) x.innerHTML = '<p class="v1"><b>Instalado.</b> Procure o ícone Troca Fone na tela do seu celular.</p>'; });
+  function caixaApp() {
+    var x = $('#app'); if (!x || noApp()) return;
+    x.innerHTML = convite ? '<button class="b" data-a="instalar">Instalar o aplicativo</button>' : ler('app') ? '' : '<details><summary>Instalar como aplicativo</summary><p>No Chrome, toque nos três pontinhos, no alto da tela, e em <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>. Depois confirme em Instalar.</p></details>';
+  }
+
   function salvar() { por('atual', at); }
   function nova() {
     if (canal) { canal.fechar(); canal = null; } ligado = false;
@@ -2801,10 +2813,11 @@ var qrcode = function() {
   function link() { return new URL('../', location.href.split('#')[0].split('?')[0]).href + '#' + (at.k.length === 22 ? at.s + '~' : '') + at.k; }
   function tQr() {
     var q = qrcode(0, 'M'); q.addData(link()); q.make();
-    A.innerHTML = '<h1>Leia com o celular que você quer comprar</h1><div class="qr" role="img" aria-label="QR Code do teste">' + q.createSvgTag({ scalable: true, cellSize: 2, margin: 8 }) + '</div><p class="est' + (ligado ? ' on' : '') + '">' + (ligado ? 'Pronto para receber' : 'Conectando…') + '</p>' + (recado ? '<p class="v3">' + esc(recado) + '</p>' : '')
+    A.innerHTML = '<div id="app"></div><h1>Leia com o celular que você quer comprar</h1><div class="qr" role="img" aria-label="QR Code do teste">' + q.createSvgTag({ scalable: true, cellSize: 2, margin: 8 }) + '</div><p class="est' + (ligado ? ' on' : '') + '">' + (ligado ? 'Pronto para receber' : 'Conectando…') + '</p>' + (recado ? '<p class="v3">' + esc(recado) + '</p>' : '')
       + '<p><b>Ele precisa estar com internet.</b> Se não tiver, ligue o roteador Wi-Fi do seu celular e conecte ele primeiro.</p><p>Aponte a câmera dele para o código, com o brilho desta tela no máximo, e siga os testes. O relatório chega aqui sozinho.</p>'
       + '<section class="pilha"><h2>Deu erro?</h2><p>Se a página não abriu, confira a internet dele. Se a câmera não leu, abra o Chrome no outro celular e digite este endereço:</p><p><b>' + esc(link().split('#')[0].replace(/^https?:\/\//, '').replace(/\/$/, '')) + '</b></p><p>Ele vai pedir este código:</p><p class="cod">' + Codigo.formatar(at.k) + '</p><button data-a="mandar">Mandar o link por mensagem</button></section>'
       + '<details><summary>O relatório não chegou</summary><div class="pilha"><label class="m">Digite o código que apareceu no outro celular no fim dos testes:<input id="cod" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label><p id="ec" class="v2" role="alert"></p><button data-a="cod">Usar código</button></div></details>' + historico();
+    caixaApp();
   }
   function historico() { var hi = ler('hist') || []; return hi.length ? '<details><summary>Avaliações anteriores (' + hi.length + ')</summary>' + hi.map(function (x) { return '<div class="l"><span>' + esc(x.n) + '<br><span class="m">' + esc(x.em.split('-').reverse().join('/')) + '</span></span><b class="' + (x.v.length ? 'v2' : 'v1') + '">' + (x.v.length ? 'Não comprar' : x.max ? 'até ' + C.reais(x.max) : 'sem preço') + '</b></div>'; }).join('') + '</details>' : ''; }
   function lista() { var r = at.est.r; return Object.keys(NOMES).map(function (k) { var v = r[k]; return '<div class="l"><span>' + NOMES[k] + '</span><b class="v' + v + '">' + ROT[v] + '</b></div>'; }).join(''); }
@@ -2874,6 +2887,7 @@ var qrcode = function() {
   A.addEventListener('click', async function (e) {
     var b = e.target.closest('[data-a]'); if (!b) return; var a = b.dataset.a, v = b.dataset.v;
     if (a === 'nova') { if (at.est && !at.est.f && !b.dataset.c) { b.dataset.c = 1; b.textContent = 'Toque de novo para cancelar'; return; } nova(); scrollTo(0, 0); }
+    if (a === 'instalar' && convite) { var cv = convite; convite = null; try { await cv.prompt(); await cv.userChoice; } catch (x) { } caixaApp(); }
     if (a === 'mandar') { try { if (navigator.share) await navigator.share({ url: link() }); else { await navigator.clipboard.writeText(link()); b.textContent = 'Link copiado'; } } catch (x) { } }
     if (a === 'cod') { var r = usarCodigo($('#cod').value); if (r) $('#ec').textContent = r; }
     if (a === 'mod') { var n = (v || $('#mod').value).trim(); if (!n) return; at.modelo = n; delete at.media; salvar(); pintar(); scrollTo(0, 0); }
@@ -2892,6 +2906,7 @@ var qrcode = function() {
     if (!(self.crypto && crypto.subtle && self.WebSocket)) { A.innerHTML = '<h1>Abra no Chrome</h1><p>Este navegador não consegue receber o relatório.</p>'; return; }
     try { if (!await abrirDados()) return semChave(); } catch (e) { A.innerHTML = '<h1>Não consegui abrir</h1><p>Confira a internet e abra de novo pelo seu link particular.</p>'; return; }
     await abrirModelos();
+    if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js').catch(function () { }); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { });
     if (!at || !(Canal.chaveValida(at.k) || /^[\w-]{22}$/.test(at.k)) || Date.now() - at.em > 72e5 && !(at.est && at.est.f)) { at = null; nova(); } else conectar();
     if (volta) { var er = usarCodigo(volta[1], Codigo.deHex(volta[2])); if (er) recado = er; }
     pintar();
