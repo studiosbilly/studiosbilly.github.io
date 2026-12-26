@@ -26,6 +26,8 @@ video,.foto{width:100%;max-height:52vh;background:#000;border-radius:12px;object
 .cod{font:700 34px/1.2 ui-monospace,Roboto Mono,monospace;letter-spacing:.02em;text-align:center;background:#272a2d;border-radius:12px;padding:16px 6px;white-space:nowrap}
 @media(max-width:350px){.cod{font-size:28px}}
 .qr{background:#fff;padding:14px;border-radius:12px;width:min(100%,300px);margin:auto}.qr svg{display:block;width:100%;height:auto}
+.ag b{white-space:nowrap}.ag{display:flex;justify-content:space-between;gap:10px;font-size:15px;color:#b0b5b9}.ag b{color:#5fd592}.ag b::before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#2fb56a;margin-right:8px;animation:pu 1.2s infinite}@keyframes pu{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.ag b::before{animation:none}}
+.ct b,#cd{font-size:26px}.gr2{font-size:24px;font-weight:700}.pi{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;background:#1c1e20;color:#fff;border:1px solid #fff;border-radius:20px;padding:8px 16px;font-size:15px;white-space:nowrap}.pi.cima{bottom:auto;top:36px}
 .gr{font-size:52px;font-weight:700;line-height:1}
 </style>
 </head>
@@ -2359,25 +2361,117 @@ var qrcode = function() {
     return qrcode;
 }));
 </script>
-<script>/* Página aberta no aparelho do vendedor. Nada é enviado: o resultado sai só como código na tela. */
+<script>/* Canal cifrado entre o celular testado e o do comprador, por dois servidores MQTT públicos (HiveMQ e EMQX).
+   A chave só existe no QR Code, então os servidores veem apenas bytes cifrados. Sem dados pessoais. */
+(function (r, f) { r.Canal = f(); })(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  var SERVIDORES = self.CANAL_SERVIDORES || ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+  var te = new TextEncoder(), td = new TextDecoder();
+  function aleat(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  function b64(u) { return btoa(String.fromCharCode.apply(null, u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function deB64(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
+  function novaChave() { return b64(aleat(16)); }
+  function junta() { var l = [].slice.call(arguments), n = l.reduce(function (a, x) { return a + x.length; }, 0), o = new Uint8Array(n), i = 0; l.forEach(function (x) { o.set(x, i); i += x.length; }); return o; }
+  function txt(s) { var b = te.encode(s); return junta([b.length >> 8, b.length & 255], b); }
+  function pacote(tipo, corpo) { var n = corpo.length, t = []; do { var d = n % 128; n = Math.floor(n / 128); t.push(n ? d | 128 : d); } while (n); return junta([tipo], t, corpo); }
+  /* tira um pacote MQTT inteiro do começo do buffer, ou null se ainda não chegou todo */
+  function tirar(b) {
+    var n = 0, m = 1, i = 1;
+    for (;;) { if (i >= b.length) return null; var d = b[i++]; n += (d & 127) * m; if (!(d & 128)) break; m *= 128; if (i > 4) return { erro: true }; }
+    return b.length < i + n ? null : { tipo: b[0], corpo: b.slice(i, i + n), resto: b.slice(i + n) };
+  }
+  function mqtt(url, ouvir, chegou, mudou) {
+    var ws, vivo = false, fim = false, tent = 0, ping, prazo, volta;
+    function abrir() {
+      if (fim) return; var buf = new Uint8Array(0);
+      try { ws = new WebSocket(url, 'mqtt'); } catch (e) { return caiu(); }
+      var eu = ws; ws.binaryType = 'arraybuffer';
+      prazo = setTimeout(function () { try { eu.close(); } catch (e) { } if (eu === ws) caiu(); }, 10000);
+      ws.onopen = function () { eu.send(pacote(0x10, junta(txt('MQTT'), [4, 2, 0, 60], txt('tf' + b64(aleat(12)).replace(/[-_]/g, 'x'))))); };
+      ws.onmessage = function (e) {
+        if (eu !== ws) return;
+        buf = junta(buf, new Uint8Array(e.data)); if (buf.length > 65536) return eu.close();
+        for (var p; (p = tirar(buf));) {
+          if (p.erro) return eu.close();
+          buf = p.resto; var t = p.tipo >> 4;
+          if (t === 2) { if (p.corpo[1]) return eu.close(); eu.send(pacote(0x82, junta([0, 1], txt(ouvir), [0]))); }
+          else if (t === 9) { clearTimeout(prazo); if (p.corpo[2] === 128) return eu.close(); vivo = true; tent = 0; clearInterval(ping); ping = setInterval(function () { try { eu.send(new Uint8Array([0xC0, 0])); } catch (x) { } }, 25000); mudou(); }
+          else if (t === 3) { var n = p.corpo[0] << 8 | p.corpo[1], q = (p.tipo >> 1) & 3; chegou(p.corpo.slice(2 + n + (q ? 2 : 0))); }
+        }
+      };
+      ws.onclose = function () { if (eu === ws) caiu(); };
+    }
+    function caiu() { ws = null; clearTimeout(prazo); clearInterval(ping); if (vivo) { vivo = false; mudou(); } if (!fim) { clearTimeout(volta); volta = setTimeout(abrir, Math.min(15000, 800 * Math.pow(2, tent++))); } }
+    abrir();
+    return {
+      vivo: function () { return vivo; },
+      publicar: function (topico, dados) { if (vivo) try { ws.send(pacote(0x30, junta(txt(topico), dados))); } catch (e) { } },
+      acorda: function () { if (!vivo && !ws && !fim) { clearTimeout(volta); tent = 0; abrir(); } },
+      fechar: function () { fim = true; clearTimeout(volta); if (ws) try { ws.close(); } catch (e) { } }
+    };
+  }
+  /* papel: 'v' celular testado, 'c' comprador */
+  async function abrir(chave, papel, receber, mudou) {
+    var bruta = deB64(chave); if (bruta.length !== 16) throw Error('chave');
+    var k = await crypto.subtle.importKey('raw', bruta, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    var h = new Uint8Array(await crypto.subtle.digest('SHA-256', junta(te.encode('trocafone-sala'), bruta)));
+    var sala = 'tfa1/' + [].map.call(h.slice(0, 16), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('') + '/', outro = papel === 'v' ? 'c' : 'v';
+    async function chegou(d) {
+      if (d.length < 29 || d.length > 8192) return;
+      try { receber(JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12), additionalData: te.encode(outro) }, k, d.slice(12))))); } catch (e) { }
+    }
+    var ls = SERVIDORES.map(function (u) { return mqtt(u, sala + papel, chegou, function () { mudou && mudou(algum()); }); });
+    function algum() { return ls.some(function (l) { return l.vivo(); }); }
+    var acorda = function () { if (!document.hidden) ls.forEach(function (l) { l.acorda(); }); };
+    document.addEventListener('visibilitychange', acorda); addEventListener('online', acorda);
+    return {
+      ligado: algum,
+      enviar: async function (o) { var iv = aleat(12), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: te.encode(papel) }, k, te.encode(JSON.stringify(o)))), m = junta(iv, c); ls.forEach(function (l) { l.publicar(sala + outro, m); }); },
+      fechar: function () { document.removeEventListener('visibilitychange', acorda); removeEventListener('online', acorda); ls.forEach(function (l) { l.fechar(); }); }
+    };
+  }
+  return { abrir: abrir, novaChave: novaChave, b64: b64, deB64: deB64 };
+});
+</script>
+<script>/* Página aberta no celular testado. Envia ao comprador só modelo, versão do sistema e o resultado de cada teste,
+   cifrados com a chave que está no QR Code. Foto, som e posição nunca saem daqui. */
 (function () {
   'use strict';
   var T = document.getElementById('t'), $ = function (s, r) { return (r || document).querySelector(s); };
   var espera = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
-  /* #SESSAO ou #SESSAO.idDoApp */
-  var m = location.hash.slice(1).match(/^([0-9A-Z]{4})(?:\.([A-Za-z0-9]{10,40}))?$/), sessao = m ? m[1] : '', app = m && m[2] || '';
+  /* #SESSAO~CHAVE, criado pela página do comprador */
+  var m = location.hash.slice(1).match(/^([0-9A-Z]{4})~([A-Za-z0-9_-]{22})$/), sessao = m ? m[1] : '', segredo = m && m[2] || '';
   var chave = 'teste-' + sessao, est = { res: {}, ordem: 0, inicio: Date.now() };
   try { var g = JSON.parse(sessionStorage.getItem(chave)); if (g && Date.now() - g.inicio < Codigo.VALE_MIN * 6e4) est = g; } catch (e) { }
   var guarda = function () { try { sessionStorage.setItem(chave, JSON.stringify(est)); } catch (e) { } };
   var info = { modelo: '', versao: 0, sistema: '' };
 
+  /* envio: manda o estado inteiro a cada mudança e repete até o comprador confirmar que recebeu */
+  var canal = null, seq = Date.now() % 1e9, visto = 0, aoVer = null, fim = false;
+  function avisar() { seq++; manda(); }
+  function manda() {
+    if (!canal) return; var l = LISTA[est.ordem];
+    canal.enviar({ v: 1, s: sessao, n: seq, m: info.modelo, w: info.versao, o: info.sistema, x: info.tela, i: Math.min(est.ordem, LISTA.length), t: LISTA.length, a: l ? l[1] : '', r: est.res, f: fim });
+  }
+  function ligarCanal() {
+    if (!segredo || !(self.crypto && crypto.subtle && self.WebSocket)) return;
+    Canal.abrir(segredo, 'v', function (o) { if (o.oi) manda(); if (o.ok) { visto = Math.max(visto, +o.ok || 0); aoVer && aoVer(); } }, function (on) { if (on) manda(); }).then(function (c) { canal = c; }).catch(function () { });
+    setInterval(function () { if (visto < seq) manda(); }, 3000);
+  }
+
+  var iniciado = false;
   /* mostra uma tela e resolve com o valor do botão tocado; b = [[valor, texto, classe]] */
   function tela(titulo, corpo, b) {
-    var p = LISTA[est.ordem] ? '<div class="pg" role="progressbar" aria-valuemin="0" aria-valuemax="' + LISTA.length + '" aria-valuenow="' + est.ordem + '"><i style="width:' + est.ordem / LISTA.length * 100 + '%"></i></div>' : '';
+    var l = LISTA[est.ordem], p = l && iniciado ? '<div class="ag"><b>Testando</b><span>' + l[1] + ', ' + (est.ordem + 1) + ' de ' + LISTA.length + '</span></div><div class="pg" role="progressbar" aria-valuemin="0" aria-valuemax="' + LISTA.length + '" aria-valuenow="' + est.ordem + '"><i style="width:' + est.ordem / LISTA.length * 100 + '%"></i></div>' : '';
     T.innerHTML = p + '<h1 tabindex="-1">' + titulo + '</h1>' + corpo + '<div class="fim">' + (b || []).map(function (x) { return '<button data-r="' + x[0] + '" class="' + (x[2] || '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
     scrollTo(0, 0);
     return new Promise(function (ok) { T.onclick = function (e) { var x = e.target.closest && e.target.closest('[data-r]'); if (x) { T.onclick = null; ok(x.dataset.r); } }; });
+  }
+  /* tela que segue sozinha depois de alguns segundos; o botão adianta */
+  async function sozinha(titulo, corpo, botao, seg, cl) {
+    var p = tela(titulo, corpo + '<p class="ct" aria-live="off">Começa sozinho em <b>' + seg + '</b></p>', [['ok', botao, cl || 'b']]), f = Date.now() + seg * 1000, n = $('.ct b');
+    await ateQue(function () { var r = Math.ceil((f - Date.now()) / 1000); n.textContent = Math.max(0, r); return r <= 0 && 'ok'; }, p); T.onclick = null;
   }
   /* espera o botão ou a condição automática, o que vier primeiro */
   function ateQue(cond, botao, ms) {
@@ -2393,9 +2487,13 @@ var qrcode = function() {
 
   async function tTela() {
     for (;;) {
-      await tela('Tela', '<p>Limpe a tela e coloque o brilho no máximo. Vão aparecer 5 cores. Olhe cada uma com calma e toque para passar.</p><p>Procure mancha, linha, ponto apagado ou sombra de imagem antiga.</p>', [['ok', 'Mostrar as cores', 'b']]);
-      await cheio(); var c = camada();
-      for (var cor of ['#fff', '#000', '#f00', '#0f0', '#00f']) { c.style.background = cor; await espera(700); await new Promise(function (r) { c.onclick = r; }); }
+      await tela('Olhe a tela', '<p>Limpe a tela e ponha o brilho no máximo. O celular vai ficar branco, preto, vermelho, verde e azul, <b>trocando sozinho</b>.</p><p>Procure mancha, linha, ponto apagado ou sombra.</p>', [['ok', 'Mostrar as cores', 'b']]);
+      await cheio(); var c = camada(), cores = [['#fff', 'branco'], ['#000', 'preto'], ['#f00', 'vermelho'], ['#0f0', 'verde'], ['#00f', 'azul']];
+      for (var i = 0; i < 5; i++) {
+        c.style.background = cores[i][0]; c.innerHTML = '<div class="pi ' + (i % 2 ? 'cima' : '') + '"></div>';
+        var pulou = false, f = Date.now() + 4000; c.onclick = function () { if (Date.now() > f - 3500) pulou = true; };
+        while (!pulou && Date.now() < f) { c.firstChild.textContent = 'Teste da tela: ' + cores[i][1] + ', ' + (i + 1) + ' de 5. Troca sozinho em ' + Math.ceil((f - Date.now()) / 1000); await espera(100); }
+      }
       c.remove(); sairCheio();
       var v = await tela('O que você viu?', '<p>Riscos leves no vidro não contam.</p>', [['1', 'Cores limpas, sem defeito', 'b'], ['2', 'Vi mancha, linha, ponto ou trinca', 'r'], ['0', 'Ver de novo']]);
       if (v !== '0') return +v;
@@ -2442,16 +2540,15 @@ var qrcode = function() {
   function camera(lado) {
     var tras = lado === 'environment', nome = tras ? 'Câmera traseira' : 'Câmera frontal';
     return async function () {
-      await tela(nome, '<p>' + (tras ? 'Aponte para um texto a uns 20 cm, como uma embalagem.' : 'Olhe para a tela, em um lugar claro.') + '</p><p class="m">O celular vai pedir permissão. A imagem fica só na tela e some em seguida.</p>', [['ok', 'Abrir câmera', 'b']]);
       for (;;) {
         var s;
         try {
           try { s = await abrirMidia({ video: { facingMode: { exact: lado }, width: { ideal: 1280 } } }); }
           catch (e) { if (e.name !== 'OverconstrainedError') throw e; if (!tras) return 3; s = await abrirMidia({ video: true }); }
         } catch (e) { var v = await negado(e, 'a câmera'); if (v === '0') continue; return +v; }
-        var bot = tela(nome, '<video autoplay muted playsinline></video><p>Espere focar e toque em Capturar.</p>', [['ok', 'Capturar', 'b']]), vd = $('video');
+        var bot = tela(nome, '<video autoplay muted playsinline></video><p>' + (tras ? 'Aponte para um texto a uns 20 cm, como uma embalagem.' : 'Olhe para a tela, em um lugar claro.') + ' A foto sai sozinha em <b id="cd">6</b>.</p><p class="m">A imagem fica só neste celular e some em seguida.</p>', [['ok', 'Tirar agora', 'b']]), vd = $('video'), cd = $('#cd');
         vd.srcObject = s; try { await vd.play(); } catch (e) { }
-        await bot;
+        var ate = Date.now() + 6000; await ateQue(function () { var r = Math.ceil((ate - Date.now()) / 1000); cd.textContent = Math.max(0, r); return r <= 0 && 'ok'; }, bot);
         var c = document.createElement('canvas'); c.width = vd.videoWidth || 1; c.height = vd.videoHeight || 1; c.getContext('2d').drawImage(vd, 0, 0);
         var escura = vazia(c), tr = s.getVideoTracks()[0], flash = null;
         if (tras) {
@@ -2476,7 +2573,7 @@ var qrcode = function() {
   }
 
   async function tSom() {
-    await tela('Som e microfone', '<p>Coloque o volume no máximo e fique em silêncio. O celular vai apitar e escutar o próprio apito.</p><p class="m">Nada é guardado.</p>', [['ok', 'Começar', 'b']]);
+    await sozinha('Som e microfone', '<p>Ponha o volume no máximo e fique em silêncio. O celular vai apitar duas vezes e escutar o próprio apito.</p><p class="m">Nada é guardado.</p>', 'Começar já', 8);
     var s, AC = window.AudioContext || window.webkitAudioContext;
     for (;;) { try { s = await abrirMidia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); break; } catch (e) { var v = await negado(e, 'o microfone'); if (v !== '0') return +v; } }
     try {
@@ -2524,7 +2621,7 @@ var qrcode = function() {
   function rede(tipo) {
     var wifi = tipo === 'wifi', nome = wifi ? 'Wi-Fi' : 'Internet do chip';
     return async function () {
-      var cx = navigator.connection, sabe = cx && ['wifi', 'cellular', 'none'].indexOf(cx.type) >= 0;
+      var cx = navigator.connection, sabe = cx && cx.type && ['wifi', 'cellular', 'none'].indexOf(cx.type) >= 0;
       for (;;) {
         var bs = [['2', wifi ? 'O Wi-Fi não conecta' : 'Tem internet no chip e não conecta', 'r'], ['0', wifi ? 'Sem Wi-Fi por perto' : 'Sem chip com internet agora']];
         var txt = '<p>' + (wifi ? 'Ligue o Wi-Fi e conecte em uma rede. Pode ser a internet do seu outro celular.' : 'Desligue o Wi-Fi e deixe os dados móveis ligados.') + '</p>', r;
@@ -2539,9 +2636,9 @@ var qrcode = function() {
   }
   async function tGps() {
     if (!navigator.geolocation) return 3;
-    for (;;) {
-      await tela('GPS', '<p>Ligue a localização e fique perto de uma janela ou do lado de fora.</p><p class="m">A posição não é mostrada nem guardada. O teste só vê se o sinal chega.</p>', [['ok', 'Testar GPS', 'b']]);
-      tela('Procurando sinal…', '<p>Pode levar até 40 segundos.</p>');
+    for (var vez = 0; ; vez++) {
+      tela('Procurando sinal de GPS…', '<p>Ligue a localização e fique perto de uma janela ou do lado de fora. Pode levar até 40 segundos.</p><p class="m">A posição não é mostrada, guardada nem enviada.</p>');
+      if (fundo.gps) return 1;
       var r = await new Promise(function (ok) { navigator.geolocation.getCurrentPosition(function (p) { ok(p.coords.accuracy <= 100 ? 1 : -1); }, function (e) { ok(e.code === 1 ? -3 : -2); }, { enableHighAccuracy: true, timeout: 40000, maximumAge: 0 }); });
       if (r === 1) return 1;
       var v = await tela('Sem posição precisa', '<p>' + (r === -3 ? 'A localização não foi liberada para esta página.' : 'O sinal não chegou bem. Dentro de casa isso é comum.') + '</p>', [['0', 'Tentar de novo', 'b'], ['3', 'Pular, vou conferir à mão'], ['2', 'Falha a céu aberto também', 'r']]);
@@ -2550,8 +2647,7 @@ var qrcode = function() {
   }
   async function tSensor() {
     if (!window.DeviceMotionEvent) return 3;
-    await tela('Sensor de movimento', '<p>Toque em começar e gire o celular: em pé, deitado e de lado.</p>', [['ok', 'Começar', 'b']]);
-    try { if (DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') return 3; } catch (e) { return 3; }
+    try { if (!movOk && DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') return 3; } catch (e) { return 3; }
     var min = [99, 99, 99], max = [-99, -99, -99], veio = false;
     function h(e) { var a = e.accelerationIncludingGravity; if (!a || a.x == null) return; veio = true;[a.x, a.y, a.z].forEach(function (v, i) { min[i] = Math.min(min[i], v); max[i] = Math.max(max[i], v); }); }
     addEventListener('devicemotion', h);
@@ -2561,7 +2657,7 @@ var qrcode = function() {
   }
   async function tBotoes() {
     if (navigator.vibrate) {
-      for (;;) { await tela('Vibração', '<p>Segure o celular na mão.</p>', [['ok', 'Vibrar agora', 'b']]); navigator.vibrate([500, 200, 500]); var v = await tela('Vibrou?', '<p>Se o modo silencioso ou economia de bateria estiver ligado, desligue e repita.</p>', [['1', 'Vibrou', 'b'], ['0', 'Repetir'], ['2', 'Não vibrou', 'r']]); if (v === '2') return 2; if (v === '1') break; }
+      for (;;) { tela('Vibração', '<p>Segure o celular na mão. Ele vai vibrar agora.</p>'); await espera(1500); navigator.vibrate([500, 200, 500]); await espera(1300); var v = await tela('Vibrou?', '<p>Se o modo silencioso ou economia de bateria estiver ligado, desligue e repita.</p>', [['1', 'Vibrou', 'b'], ['0', 'Repetir'], ['2', 'Não vibrou', 'r']]); if (v === '2') return 2; if (v === '1') break; }
     }
     return +await tela('Botões', '<p>Aperte volume mais, volume menos e ligar, um de cada vez. Depois acenda a tela e volte aqui.</p>' + (navigator.vibrate ? '' : '<p>Confira também se ele vibra no modo silencioso.</p>'), [['1', 'Todos funcionam', 'b'], ['2', 'Algum falha ou está duro', 'r']]);
   }
@@ -2570,38 +2666,57 @@ var qrcode = function() {
 
   async function identificar() {
     var u = navigator.userAgent, x;
-    if (/iPhone|iPad/.test(u)) { info.sistema = 'iOS'; x = u.match(/OS (\d+)_/); info.versao = x && +x[1] < 18 ? +x[1] : 0; info.modelo = 'iPhone'; return; }
+    if (/iPhone|iPad/.test(u)) { info.sistema = 'iOS'; info.tela = [screen.width * devicePixelRatio, screen.height * devicePixelRatio].map(Math.round).sort(function (a, b) { return a - b; }).join('x'); x = u.match(/OS (\d+)_/); info.versao = x && +x[1] < 18 ? +x[1] : 0; info.modelo = 'iPhone'; return; }
     if (/Android/.test(u)) info.sistema = 'Android';
     try { var d = navigator.userAgentData && await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion', 'platform']); if (d && d.platform === 'Android') { info.sistema = 'Android'; info.modelo = d.model || ''; info.versao = parseInt(d.platformVersion, 10) || 0; return; } } catch (e) { }
     /* O Chrome novo esconde os dados reais atrás de "Android 10; K" */
     x = u.match(/Android (\d+)[^;)]*; ([^;)]+?)(?: Build|\)|;)/); if (x && x[2].trim() !== 'K') { info.versao = +x[1]; info.modelo = x[2].trim(); }
   }
+  /* Testes que correm por trás dos outros e, quando passam, dispensam a etapa própria. Falha aqui não reprova. */
+  var fundo = {}, movOk = false, pediuGps = false;
+  async function porTras(primeira) {
+    try { if (window.DeviceMotionEvent) { movOk = !DeviceMotionEvent.requestPermission || await DeviceMotionEvent.requestPermission() === 'granted'; } } catch (e) { }
+    if (movOk) {
+      var min = [99, 99, 99], max = [-99, -99, -99], h = function (e) { var a = e.accelerationIncludingGravity; if (!a || a.x == null) return; [a.x, a.y, a.z].forEach(function (v, i) { min[i] = Math.min(min[i], v); max[i] = Math.max(max[i], v); }); if (max.filter(function (v, i) { return v - min[i] > 6; }).length >= 2) { fundo.sensor = 1; removeEventListener('devicemotion', h); } };
+      addEventListener('devicemotion', h);
+    }
+    if (primeira) { tela('Toque em Permitir', '<p>O celular vai pedir câmera, microfone e localização. São só para os testes.</p>'); try { parar(await abrirMidia({ video: true, audio: true })); } catch (e) { } }
+    if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) { if (p.coords.accuracy <= 100) fundo.gps = 1; }, function () { }, { enableHighAccuracy: true, timeout: 120000, maximumAge: 0 });
+    var cx = navigator.connection, ve = async function () { var t = cx.type, k = t === 'wifi' ? 'wifi' : t === 'cellular' ? 'dados' : ''; if (k && !fundo[k] && await internet() && cx.type === t) fundo[k] = 1; };
+    if (cx && cx.addEventListener) { cx.addEventListener('change', ve); ve(); } else if (cx) ve();
+  }
   async function rodar(i, so) {
-    est.ordem = i; guarda(); var r;
-    try { r = await LISTA[i][2](); } catch (e) { r = +await tela(LISTA[i][1], '<p>Este teste parou com um erro. Isso não reprova o aparelho.</p>', [['3', 'Seguir, vou conferir à mão', 'b']]); }
+    est.ordem = i; fim = false; guarda(); avisar(); var r;
+    try { r = fundo[LISTA[i][0]] || await LISTA[i][2](); } catch (e) { r = +await tela(LISTA[i][1], '<p>Este teste parou com um erro. Isso não reprova o aparelho.</p>', [['3', 'Seguir, vou conferir à mão', 'b']]); }
     est.res[LISTA[i][0]] = r; est.ordem = so ? LISTA.length : i + 1; guarda();
   }
   var ROT = ['Não feito', 'Passou', 'Reprovou', 'Conferir à mão'];
   async function resultado() {
     for (;;) {
-      est.ordem = LISTA.length;
-      var cod = sessao && Codigo.gerar(sessao, est.res, info.versao), link = '';
+      est.ordem = LISTA.length; fim = true; guarda(); avisar();
       var ruins = LISTA.filter(function (l) { return est.res[l[0]] === 2; }).length;
-      if (cod && app) link = 'https://claude.ai/artifact/' + app + '#r-' + cod.toLowerCase() + (info.modelo ? '-' + Codigo.hex(info.modelo) : '');
-      var qr = ''; if (link) { var q = qrcode(0, 'L'); q.addData(link); q.make(); qr = '<div class="qr" role="img" aria-label="QR Code do resultado">' + q.createSvgTag({ scalable: true, margin: 0 }) + '</div>'; }
-      var p = tela(ruins ? ruins + (ruins > 1 ? ' testes reprovados' : ' teste reprovado') : 'Testes terminados',
-        (cod ? (qr ? '<p>Aponte a câmera do celular do comprador para este QR Code.</p>' + qr + '<p>Ou digite este código no app:</p>' : '<p>Digite este código no app do comprador:</p>') + '<div class="cod">' + Codigo.formatar(cod) + '</div>' : '<p>Esta página foi aberta sem o QR Code do app, então não há código para enviar.</p>')
-        + (info.modelo || info.versao ? '<p class="m">Aparelho informado pelo navegador: ' + esc([info.modelo, info.versao && info.sistema + ' ' + info.versao].filter(Boolean).join(', ')) + '</p>' : '')
-        + '<div>' + LISTA.map(function (l, i) { var v = est.res[l[0]] || 0; return '<div class="l"><span>' + l[1] + '</span><b class="v' + v + '">' + ROT[v] + '</b></div>'; }).join('') + '</div>', [['refazer', 'Refazer o que não passou'], ['tudo', 'Começar de novo']]);
-      var r = await p;
+      var p = tela(ruins ? ruins + (ruins > 1 ? ' testes reprovados' : ' teste reprovado') : 'Testes terminados', '<div id="env"></div>'
+        + '<div>' + LISTA.map(function (l) { var v = est.res[l[0]] || 0; return '<div class="l"><span>' + l[1] + '</span><b class="v' + v + '">' + ROT[v] + '</b></div>'; }).join('') + '</div>', [['refazer', 'Refazer o que não passou'], ['tudo', 'Começar de novo']]);
+      var alvo = seq, plano, env = $('#env');
+      aoVer = function () { if (visto < alvo) return; clearTimeout(plano); env.innerHTML = '<p class="v1 gr2">Relatório entregue</p><p>O resultado já está no celular do comprador. Pode fechar esta página.</p>'; };
+      if (!sessao) env.innerHTML = '<p>Esta página foi aberta sem o QR Code do comprador, então não há para quem enviar.</p>';
+      else { env.innerHTML = '<p class="gr2">Enviando o relatório…</p><p>Mantenha esta tela aberta e a internet ligada.</p>'; plano = setTimeout(semCanal, 12000); aoVer(); }
+      var r = await p; clearTimeout(plano); aoVer = null; iniciado = true;
       if (r === 'tudo') { est = { res: {}, ordem: 0, inicio: Date.now() }; guarda(); for (var i = 0; i < LISTA.length; i++) await rodar(i); }
       else for (i = 0; i < LISTA.length; i++) if (est.res[LISTA[i][0]] !== 1) await rodar(i, true);
     }
   }
+  /* o envio não chegou: o mesmo resultado sai por QR Code, e a página continua tentando enviar */
+  function semCanal() {
+    var cod = Codigo.gerar(sessao, est.res, info.versao), link = location.href.split('#')[0].replace(/index\.html$/, '') + 'receber/#r-' + cod.toLowerCase() + (info.modelo ? '-' + Codigo.hex(info.modelo) : ''), q = qrcode(0, 'L');
+    q.addData(link); q.make();
+    $('#env').innerHTML = '<p class="gr2">O envio está demorando</p><p>Continuo tentando. Se tiver pressa, aponte a câmera do celular do comprador para este QR Code:</p><div class="qr" role="img" aria-label="QR Code do resultado">' + q.createSvgTag({ scalable: true, margin: 0 }) + '</div><p>Ou digite lá este código:</p><div class="cod">' + Codigo.formatar(cod) + '</div>';
+  }
   (async function () {
-    var ini = est.ordem; est.ordem = LISTA.length; await identificar();
-    if (ini > 0 && ini < LISTA.length) await tela('Continuar o teste?', '<p>A página foi recarregada. Os resultados anteriores continuam aqui.</p><p class="m">Se o celular reiniciou ou travou sozinho, avise o comprador: isso é defeito.</p>', [['ok', 'Continuar', 'b']]);
-    else if (!ini) await tela('Teste do celular', '<p>São ' + LISTA.length + ' testes guiados, em cerca de 5 minutos. O dono do aparelho precisa concordar.</p><ul><li>Câmera, microfone e localização são pedidos só na hora de cada teste.</li><li>Fotos, som e posição não são guardados nem enviados.</li><li>Suas mensagens, contatos, senhas e fotos não são acessados.</li></ul><p>Tenha por perto um carregador e um chip com internet.</p>', [['ok', 'Concordo, começar', 'b']]);
+    var ini = est.ordem; await identificar(); ligarCanal(); var novo = !ini && !Object.keys(est.res).length;
+    if (novo) await tela('Teste do celular', '<p>São ' + LISTA.length + ' testes, em cerca de 4 minutos. Várias etapas passam sozinhas. O dono do aparelho precisa concordar.</p><p><b>O que é enviado ao comprador:</b> modelo, versão do sistema e se cada teste passou ou não. Vai cifrado.</p><p><b>O que não é enviado nem guardado:</b> fotos, som e localização. Mensagens, contatos, senhas e arquivos não são acessados.</p><p>Deixe por perto um carregador e um chip com internet.</p>', [['ok', 'O dono concorda, começar', 'b']]);
+    else if (ini < LISTA.length) await tela('Continuar o teste?', '<p>A página foi recarregada. Os resultados anteriores continuam aqui.</p><p class="m">Se o celular reiniciou ou travou sozinho, avise o comprador: isso é defeito.</p>', [['ok', 'Continuar', 'b']]);
+    iniciado = true; if (ini < LISTA.length) await porTras(novo);
     for (var i = ini; i < LISTA.length; i++) await rodar(i);
     await resultado();
   })();
